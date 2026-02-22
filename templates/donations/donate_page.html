@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Донат для {{ streamer.display_name }}</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        .card {
+            background: rgba(255,255,255,0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 20px;
+            padding: 40px;
+            max-width: 440px;
+            width: 100%;
+            color: white;
+        }
+        h1 {
+            font-size: 24px;
+            text-align: center;
+            margin-bottom: 8px;
+        }
+        .subtitle {
+            text-align: center;
+            color: rgba(255,255,255,0.6);
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        .form-group {
+            margin-bottom: 20px;
+        }
+        label {
+            display: block;
+            margin-bottom: 6px;
+            font-size: 14px;
+            color: rgba(255,255,255,0.8);
+        }
+        input, textarea {
+            width: 100%;
+            padding: 12px 16px;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 10px;
+            background: rgba(255,255,255,0.08);
+            color: white;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+        input:focus, textarea:focus {
+            border-color: #667eea;
+        }
+        textarea { resize: vertical; min-height: 80px; }
+        .amount-input {
+            font-size: 28px;
+            font-weight: bold;
+            text-align: center;
+        }
+        .quick-amounts {
+            display: flex;
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .quick-btn {
+            flex: 1;
+            padding: 8px;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 8px;
+            background: transparent;
+            color: white;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+        .quick-btn:hover {
+            background: rgba(255,255,255,0.1);
+            border-color: #667eea;
+        }
+        .submit-btn {
+            width: 100%;
+            padding: 16px;
+            border: none;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .submit-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 30px rgba(102, 126, 234, 0.4);
+        }
+        .submit-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .success {
+            text-align: center;
+            display: none;
+        }
+        .success h2 { font-size: 48px; margin-bottom: 16px; }
+        .success p { color: rgba(255,255,255,0.8); }
+        .min-amount {
+            font-size: 12px;
+            color: rgba(255,255,255,0.4);
+            text-align: center;
+            margin-top: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div id="form-section">
+            <h1>{{ streamer.display_name }}</h1>
+            <p class="subtitle">Поддержите стримера донатом</p>
+
+            <div class="form-group">
+                <label>Ваше имя</label>
+                <input type="text" id="donor_name" placeholder="Аноним" maxlength="100">
+            </div>
+
+            <div class="form-group">
+                <label>Сумма (RUB)</label>
+                <input type="number" id="amount" class="amount-input"
+                       min="{{ streamer.min_donation_amount }}" step="1" placeholder="100">
+                <div class="quick-amounts">
+                    <button class="quick-btn" onclick="setAmount(50)">50</button>
+                    <button class="quick-btn" onclick="setAmount(100)">100</button>
+                    <button class="quick-btn" onclick="setAmount(500)">500</button>
+                    <button class="quick-btn" onclick="setAmount(1000)">1000</button>
+                </div>
+                <p class="min-amount">Минимум: {{ streamer.min_donation_amount }} RUB</p>
+            </div>
+
+            <div class="form-group">
+                <label>Сообщение</label>
+                <textarea id="message" placeholder="Напишите что-нибудь..." maxlength="500"></textarea>
+            </div>
+
+            <button class="submit-btn" id="submit-btn" onclick="sendDonation()">
+                Отправить донат
+            </button>
+        </div>
+
+        <div class="success" id="success-section">
+            <h2>&#10004;</h2>
+            <p>Донат отправлен!<br>Спасибо за поддержку.</p>
+        </div>
+    </div>
+
+    <script>
+        const STREAMER_SLUG = '{{ streamer.slug }}';
+
+        function setAmount(val) {
+            document.getElementById('amount').value = val;
+        }
+
+        async function sendDonation() {
+            const btn = document.getElementById('submit-btn');
+            btn.disabled = true;
+            btn.textContent = 'Отправка...';
+
+            const data = {
+                streamer_slug: STREAMER_SLUG,
+                donor_name: document.getElementById('donor_name').value || 'Аноним',
+                amount: document.getElementById('amount').value,
+                message: document.getElementById('message').value,
+            };
+
+            try {
+                // 1. Создать донат
+                const createRes = await fetch('/api/donations/', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(data),
+                });
+                const createData = await createRes.json();
+
+                if (!createRes.ok) {
+                    throw new Error(JSON.stringify(createData));
+                }
+
+                // 2. Mock-подтверждение
+                const confirmRes = await fetch(createData.confirm_url, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                });
+
+                if (confirmRes.ok) {
+                    document.getElementById('form-section').style.display = 'none';
+                    document.getElementById('success-section').style.display = 'block';
+                } else {
+                    throw new Error('Ошибка подтверждения');
+                }
+            } catch (err) {
+                alert('Ошибка: ' + err.message);
+                btn.disabled = false;
+                btn.textContent = 'Отправить донат';
+            }
+        }
+    </script>
+</body>
+</html>
