@@ -1,6 +1,8 @@
+import json
+import uuid
 from decimal import Decimal
 from unittest.mock import patch
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.contrib.auth.models import User
 from rest_framework.test import APIClient
 from rest_framework import status
@@ -273,3 +275,199 @@ class CeleryTaskTest(TestCase):
             from donations.services import confirm_donation
             confirm_donation(donation)
             mock_delay.assert_called_once_with(str(donation.id))
+
+
+# =============================================
+# Тесты платёжной системы (YooKassa integration)
+# =============================================
+
+
+class PaymentGatewayTest(TestCase):
+    """Тесты абстракции платёжного шлюза."""
+
+    def test_mock_gateway_creates_payment(self):
+        """MockGateway создаёт платёж с mock_ ID."""
+        from donations.payment_gateways import MockGateway
+        gateway = MockGateway()
+        result = gateway.create_payment(
+            amount=Decimal('100.00'),
+            currency='RUB',
+            description='Тест',
+            idempotency_key=str(uuid.uuid4()),
+            return_url='http://localhost/',
+        )
+        self.assertTrue(result.payment_id.startswith('mock_'))
+        self.assertIn('mock-confirm', result.payment_url)
+        self.assertEqual(result.status, 'pending')
+
+    def test_mock_gateway_signature_always_valid(self):
+        """MockGateway всегда принимает подпись (dev-режим)."""
+        from donations.payment_gateways import MockGateway
+        gateway = MockGateway()
+        self.assertTrue(gateway.verify_webhook_signature(b'any', 'any'))
+
+    def test_get_payment_gateway_default_mock(self):
+        """По умолчанию возвращается MockGateway."""
+        from donations.payment_gateways import get_payment_gateway, MockGateway
+        gateway = get_payment_gateway()
+        self.assertIsInstance(gateway, MockGateway)
+
+    @override_settings(
+        PAYMENT_GATEWAY='yookassa',
+        YOOKASSA_SHOP_ID='test',
+        YOOKASSA_SECRET_KEY='test',
+        YOOKASSA_WEBHOOK_SECRET='test',
+    )
+    def test_get_payment_gateway_yookassa(self):
+        """С PAYMENT_GATEWAY=yookassa возвращается YooKassaGateway."""
+        from donations.payment_gateways import get_payment_gateway, YooKassaGateway
+        gateway = get_payment_gateway()
+        self.assertIsInstance(gateway, YooKassaGateway)
+
+
+class CreatePaymentServiceTest(TestCase):
+    """Тесты сервиса создания платежа."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('streamer1', password='pass123')
+        self.streamer = StreamerProfile.objects.create(
+            user=self.user, display_name='Test', slug='streamer1',
+        )
+
+    def test_create_payment_fills_fields(self):
+        """create_payment_for_donation заполняет payment_id и payment_url."""
+        from donations.services import create_payment_for_donation
+        donation = Donation.objects.create(
+            streamer=self.streamer, donor_name='Fan', amount=Decimal('100.00'),
+        )
+        result = create_payment_for_donation(donation)
+        self.assertTrue(result.payment_id.startswith('mock_'))
+        self.assertIn('mock-confirm', result.payment_url)
+
+    def test_idempotency_key_unique(self):
+        """Каждый донат имеет уникальный idempotency_key."""
+        d1 = Donation.objects.create(
+            streamer=self.streamer, donor_name='Fan1', amount=Decimal('100.00'),
+        )
+        d2 = Donation.objects.create(
+            streamer=self.streamer, donor_name='Fan2', amount=Decimal('200.00'),
+        )
+        self.assertNotEqual(d1.idempotency_key, d2.idempotency_key)
+
+
+class WebhookTest(TestCase):
+    """Тесты webhook-эндпоинта."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user('streamer1', password='pass123')
+        self.streamer = StreamerProfile.objects.create(
+            user=self.user, display_name='Test', slug='streamer1',
+        )
+        self.donation = Donation.objects.create(
+            streamer=self.streamer,
+            donor_name='Тестер',
+            amount=Decimal('200.00'),
+            payment_id='mock_test123',
+        )
+        self.patcher = patch('donations.tasks.send_donation_notification.delay')
+        self.mock_delay = self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+
+    def test_webhook_confirms_donation(self):
+        """Webhook payment.succeeded → донат COMPLETED."""
+        payload = {
+            'event': 'payment.succeeded',
+            'object': {'id': 'mock_test123'},
+        }
+        response = self.client.post(
+            '/api/webhooks/yookassa/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.donation.refresh_from_db()
+        self.assertEqual(self.donation.status, 'COMPLETED')
+
+    def test_webhook_idempotent(self):
+        """Повторный webhook → 'already_completed', не ошибка."""
+        payload = {
+            'event': 'payment.succeeded',
+            'object': {'id': 'mock_test123'},
+        }
+        self.client.post(
+            '/api/webhooks/yookassa/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        response = self.client.post(
+            '/api/webhooks/yookassa/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['status'], 'already_completed')
+
+    def test_webhook_unknown_payment_id(self):
+        """Webhook с неизвестным payment_id → 404."""
+        payload = {
+            'event': 'payment.succeeded',
+            'object': {'id': 'unknown_id'},
+        }
+        response = self.client.post(
+            '/api/webhooks/yookassa/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_webhook_ignores_other_events(self):
+        """Webhook с другим event → ignored."""
+        payload = {
+            'event': 'payment.canceled',
+            'object': {'id': 'mock_test123'},
+        }
+        response = self.client.post(
+            '/api/webhooks/yookassa/',
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['status'], 'ignored')
+
+
+@override_settings(DEBUG=True)
+class MockConfirmTest(TestCase):
+    """Тесты mock-подтверждения оплаты."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user('streamer1', password='pass123')
+        self.streamer = StreamerProfile.objects.create(
+            user=self.user, display_name='Test', slug='streamer1',
+        )
+        self.donation = Donation.objects.create(
+            streamer=self.streamer,
+            donor_name='Тестер',
+            amount=Decimal('200.00'),
+            payment_id='mock_abc123',
+        )
+        self.patcher = patch('donations.tasks.send_donation_notification.delay')
+        self.mock_delay = self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+
+    def test_mock_confirm_works(self):
+        """Mock-подтверждение → COMPLETED."""
+        response = self.client.post('/api/donations/mock-confirm/mock_abc123/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.donation.refresh_from_db()
+        self.assertEqual(self.donation.status, 'COMPLETED')
+
+    def test_mock_confirm_nonexistent(self):
+        """Несуществующий payment_id → 404."""
+        response = self.client.post('/api/donations/mock-confirm/nonexistent/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

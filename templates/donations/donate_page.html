@@ -180,7 +180,7 @@
             };
 
             try {
-                // 1. Создать донат
+                // 1. Создать донат → получить payment_url
                 const createRes = await fetch('/api/donations/', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
@@ -192,17 +192,22 @@
                     throw new Error(JSON.stringify(createData));
                 }
 
-                // 2. Mock-подтверждение
-                const confirmRes = await fetch(createData.confirm_url, {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                });
-
-                if (confirmRes.ok) {
-                    document.getElementById('form-section').style.display = 'none';
-                    document.getElementById('success-section').style.display = 'block';
-                } else {
-                    throw new Error('Ошибка подтверждения');
+                // 2. Оплата через шлюз
+                if (createData.payment_url && createData.payment_url.startsWith('/api/donations/mock-confirm/')) {
+                    // Dev-режим (MockGateway): автоподтверждение
+                    const confirmRes = await fetch(createData.payment_url, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                    });
+                    if (confirmRes.ok) {
+                        document.getElementById('form-section').style.display = 'none';
+                        document.getElementById('success-section').style.display = 'block';
+                    } else {
+                        throw new Error('Ошибка подтверждения');
+                    }
+                } else if (createData.payment_url) {
+                    // Prod-режим (YooKassa): редирект на страницу оплаты
+                    window.location.href = createData.payment_url;
                 }
             } catch (err) {
                 alert('Ошибка: ' + err.message);

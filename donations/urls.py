@@ -5,6 +5,8 @@ from .views import (
     ConfirmDonationView,
     DonationHistoryView,
     DonationStatsView,
+    YooKassaWebhookView,
+    MockConfirmView,
 )
 
 urlpatterns = [
@@ -16,4 +18,12 @@ urlpatterns = [
     ),
     path('donations/history/', DonationHistoryView.as_view(), name='donation_history'),
     path('donations/stats/', DonationStatsView.as_view(), name='donation_stats'),
+    # Webhook от YooKassa (или mock)
+    path('webhooks/yookassa/', YooKassaWebhookView.as_view(), name='yookassa_webhook'),
+    # Mock-подтверждение (только DEBUG)
+    path(
+        'donations/mock-confirm/<str:payment_id>/',
+        MockConfirmView.as_view(),
+        name='mock_confirm',
+    ),
 ]

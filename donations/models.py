@@ -53,6 +53,31 @@ class Donation(models.Model):
         choices=STATUS_CHOICES,
         default='PENDING',
     )
+    # --- Платёжная система ---
+    payment_id = models.CharField(
+        'ID платежа в шлюзе',
+        max_length=255,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text='ID из YooKassa или mock-шлюза',
+    )
+    payment_url = models.URLField(
+        'Ссылка на оплату',
+        max_length=500,
+        blank=True,
+        default='',
+        help_text='URL куда перенаправить для оплаты',
+    )
+    idempotency_key = models.UUIDField(
+        'Ключ идемпотентности',
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+        help_text='Предотвращает двойные платежи',
+    )
+
+    # --- Даты ---
     created_at = models.DateTimeField('Создан', auto_now_add=True)
     completed_at = models.DateTimeField('Оплачен', null=True, blank=True)
 

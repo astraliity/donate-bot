@@ -13,10 +13,10 @@ WebSocket Consumer для real-time донатов.
   - Consumer = обработчик WebSocket (аналог View для HTTP)
 """
 import json
-from channels.generic.websocket import AsyncWebSocketConsumer
+from channels.generic.websocket import AsyncWebsocketConsumer
 
 
-class DonationConsumer(AsyncWebSocketConsumer):
+class DonationConsumer(AsyncWebsocketConsumer):
     """WebSocket consumer для OBS overlay стримера."""
 
     async def connect(self):

@@ -151,4 +151,10 @@ TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 TELEGRAM_BOT_USERNAME = os.environ.get('TELEGRAM_BOT_USERNAME', '')
 TELEGRAM_WEBHOOK_SECRET = os.environ.get('TELEGRAM_WEBHOOK_SECRET', '')
 
+# --- Платёжная система ---
+PAYMENT_GATEWAY = os.environ.get('PAYMENT_GATEWAY', 'mock')  # 'mock' или 'yookassa'
+YOOKASSA_SHOP_ID = os.environ.get('YOOKASSA_SHOP_ID', '')
+YOOKASSA_SECRET_KEY = os.environ.get('YOOKASSA_SECRET_KEY', '')
+YOOKASSA_WEBHOOK_SECRET = os.environ.get('YOOKASSA_WEBHOOK_SECRET', 'dev-webhook-secret')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
